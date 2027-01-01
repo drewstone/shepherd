@@ -7,6 +7,7 @@ from .e2b import E2BSandbox
 from .kubernetes import K8sSandbox
 from .modal import ModalSandbox
 from .prime import PrimeSandbox
+from .tangle import TangleSandbox
 
 __all__ = [
     "DaytonaSandbox",
@@ -14,4 +15,5 @@ __all__ = [
     "K8sSandbox",
     "ModalSandbox",
     "PrimeSandbox",
+    "TangleSandbox",
 ]

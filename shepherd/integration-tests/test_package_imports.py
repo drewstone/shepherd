@@ -303,13 +303,21 @@ class TestSandboxImports:
 
     def test_root_imports(self) -> None:
         """Root package exports remote sandbox wrappers."""
-        from shepherd_sandboxes import DaytonaSandbox, E2BSandbox, K8sSandbox, ModalSandbox, PrimeSandbox
+        from shepherd_sandboxes import (
+            DaytonaSandbox,
+            E2BSandbox,
+            K8sSandbox,
+            ModalSandbox,
+            PrimeSandbox,
+            TangleSandbox,
+        )
 
         assert inspect.isclass(DaytonaSandbox), "DaytonaSandbox should be a class"
         assert inspect.isclass(E2BSandbox), "E2BSandbox should be a class"
         assert inspect.isclass(K8sSandbox), "K8sSandbox should be a class"
         assert inspect.isclass(ModalSandbox), "ModalSandbox should be a class"
         assert inspect.isclass(PrimeSandbox), "PrimeSandbox should be a class"
+        assert inspect.isclass(TangleSandbox), "TangleSandbox should be a class"
 
 
 class TestTransformImports:
@@ -353,12 +361,14 @@ class TestTransformImports:
         from shepherd_sandboxes.kubernetes import K8sSandbox
         from shepherd_sandboxes.modal import ModalSandbox
         from shepherd_sandboxes.prime import PrimeSandbox
+        from shepherd_sandboxes.tangle import TangleSandbox
 
         assert inspect.isclass(DaytonaSandbox), "DaytonaSandbox should be a class"
         assert inspect.isclass(E2BSandbox), "E2BSandbox should be a class"
         assert inspect.isclass(K8sSandbox), "K8sSandbox should be a class"
         assert inspect.isclass(ModalSandbox), "ModalSandbox should be a class"
         assert inspect.isclass(PrimeSandbox), "PrimeSandbox should be a class"
+        assert inspect.isclass(TangleSandbox), "TangleSandbox should be a class"
 
 
 class TestRuntimeOwnerPaths:
