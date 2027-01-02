@@ -22,15 +22,67 @@ class FakeSnapshotResult:
 
 
 @dataclass
+class FakeLogEntry:
+    type: str
+    data: str
+
+
+@dataclass
+class FakeProcess:
+    command: str
+    cwd: str | None
+    timeout_ms: int | None
+    stdout: str
+    stderr: str = ""
+    exit_code: int = 0
+
+    def logs(self) -> list[FakeLogEntry]:
+        entries = [FakeLogEntry(type="stdout", data=self.stdout)]
+        if self.stderr:
+            entries.append(FakeLogEntry(type="stderr", data=self.stderr))
+        return entries
+
+    def wait(self) -> int:
+        return self.exit_code
+
+
+class FakeProcessManager:
+    def __init__(self, box: FakeBox) -> None:
+        self._box = box
+
+    def spawn(
+        self,
+        command: str,
+        *,
+        cwd: str | None = None,
+        env: dict[str, str] | None = None,
+        timeout_ms: int | None = None,
+        session_id: str | None = None,
+    ) -> FakeProcess:
+        del env, session_id
+        self._box.spawns.append((command, cwd, timeout_ms))
+        if command.startswith("echo "):
+            stdout = command.removeprefix("echo ") + "\n"
+        else:
+            stdout = command
+        return FakeProcess(command=command, cwd=cwd, timeout_ms=timeout_ms, stdout=stdout)
+
+
+@dataclass
 class FakeBox:
     id: str
     files: dict[str, str] = field(default_factory=dict)
     commands: list[tuple[str, str | None, int | None]] = field(default_factory=list)
+    spawns: list[tuple[str, str | None, int | None]] = field(default_factory=list)
     snapshots: dict[str, dict[str, str]] = field(default_factory=dict)
     deleted: bool = False
     stopped: bool = False
     next_snapshot: int = 1
     children: list[FakeBox] = field(default_factory=list)
+
+    @property
+    def process(self) -> FakeProcessManager:
+        return FakeProcessManager(self)
 
     def exec(
         self,
@@ -152,12 +204,49 @@ def test_exec_records_trajectory_and_uses_workdir(client: FakeClient) -> None:
     sandbox.stop()
 
 
+def test_untimed_exec_uses_process_spawn(client: FakeClient) -> None:
+    sandbox = TangleSandbox(client=client)
+    sandbox.start()
+
+    result = sandbox.exec("echo hello")
+
+    assert result.stdout == "hello\n"
+    assert client.boxes["sbx_1"].spawns[-1] == ("echo hello", "/home/agent", None)
+    sandbox.stop()
+
+
+def test_long_exec_uses_process_spawn(client: FakeClient) -> None:
+    sandbox = TangleSandbox(client=client)
+    sandbox.start()
+
+    result = sandbox.exec("echo hello", timeout=601)
+
+    assert result.stdout == "hello\n"
+    assert client.boxes["sbx_1"].spawns[-1] == ("echo hello", "/home/agent", 601000)
+    sandbox.stop()
+
+
 def test_file_round_trip(client: FakeClient) -> None:
     sandbox = TangleSandbox(client=client)
     sandbox.start()
     sandbox.write("notes.md", "first draft\n")
     assert sandbox.read("notes.md") == "first draft\n"
+    assert "/home/agent/notes.md" in client.boxes["sbx_1"].files
     sandbox.stop()
+
+
+def test_file_path_outside_home_agent_raises(client: FakeClient) -> None:
+    sandbox = TangleSandbox(client=client)
+    sandbox.start()
+    with pytest.raises(ValueError, match="/home/agent"):
+        sandbox.write("/tmp/notes.md", "nope")
+    sandbox.stop()
+
+
+def test_privilege_create_option_raises(client: FakeClient) -> None:
+    sandbox = TangleSandbox(client=client, privilege="root")
+    with pytest.raises(ValueError, match="privilege"):
+        sandbox.start()
 
 
 def test_checkpoint_and_revert_restore_files(client: FakeClient) -> None:

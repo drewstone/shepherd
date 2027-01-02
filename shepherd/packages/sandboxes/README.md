@@ -21,10 +21,16 @@ follows the same start / exec / checkpoint / revert / stop shape as the other
 remote wrappers. Checkpoint and revert use Tangle snapshots. The wrapper also
 exposes file read/write, suspend/resume, and branch.
 
+This wrapper targets `tangle-sandbox==0.2.1`.
+
 ```bash
-pip install tangle-sandbox
+pip install tangle-sandbox==0.2.1
 export TANGLE_API_KEY=sk-tan-...
 ```
+
+In SDK 0.2.1, `box.exec` waits at most 600 seconds, so untimed commands and
+longer timeouts run through `box.process.spawn`. File reads and writes stay
+under `/home/agent`. `CreateSandboxOptions` has no `privilege` field.
 
 ```python
 from shepherd_sandboxes.tangle import TangleSandbox

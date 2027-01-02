@@ -11,15 +11,21 @@ snapshots, and branches use the documented SDK surface:
 - ``box.branch``: ``POST /v1/sandboxes/{id}/branch``
 - ``box.delete``: ``DELETE /v1/sandboxes/{id}``
 
-Install the SDK with ``pip install tangle-sandbox`` and set ``TANGLE_API_KEY``.
-The default API host is ``https://sandbox.tangle.tools``.
+This wrapper targets ``tangle-sandbox==0.2.1``. In that SDK, ``box.exec`` waits
+at most 600 seconds, file calls are limited to ``/home/agent``, and
+``CreateSandboxOptions`` has no ``privilege`` field.
+
+Install the SDK with ``pip install tangle-sandbox==0.2.1`` and set
+``TANGLE_API_KEY``. The default API host is ``https://sandbox.tangle.tools``.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import shlex
 import time
+from pathlib import Path
 from typing import Any
 
 from typing_extensions import Self
@@ -29,6 +35,10 @@ logger = logging.getLogger(__name__)
 # Documented default working directory for a Tangle sandbox with no git clone.
 _DEFAULT_WORKDIR = "/home/agent"
 _DEFAULT_BASE_URL = "https://sandbox.tangle.tools"
+_SDK_VERSION = "0.2.1"
+_FS_ROOT = "/home/agent"
+# Python box.exec waits at most 600 seconds. Longer or untimed commands use spawn.
+_EXEC_MAX_TIMEOUT_S = 600
 
 
 class ExecResult:
@@ -131,6 +141,11 @@ class TangleSandbox:
             self._box = box
             logger.info(f"Attached to existing Tangle sandbox: {self._existing_id}")
         else:
+            if "privilege" in self._kwargs:
+                raise ValueError(
+                    "tangle-sandbox 0.2.1 CreateSandboxOptions has no privilege field. "
+                    "Omit privilege; account defaults come from client.get_sandbox_defaults()."
+                )
             create_kwargs: dict[str, Any] = {"agent": self._agent, **self._kwargs}
             if self._environment is not None:
                 create_kwargs["environment"] = self._environment
@@ -185,14 +200,17 @@ class TangleSandbox:
     # ── Exec and files ──
 
     def exec(self, command: str, timeout: int | None = None) -> ExecResult:
-        """Execute a shell command in the sandbox workdir."""
-        box = self._require_box()
-        exec_kwargs: dict[str, Any] = {"cwd": self._workdir}
-        if timeout is not None:
-            exec_kwargs["timeout_ms"] = timeout * 1000
+        """Execute a shell command in the sandbox workdir.
 
+        ``tangle-sandbox`` 0.2.1 ``box.exec`` waits at most 600 seconds. Untimed
+        commands and timeouts above that limit run through ``box.process.spawn``.
+        """
+        box = self._require_box()
         t0 = time.time()
-        result = box.exec(command, **exec_kwargs)
+        if timeout is None or timeout > _EXEC_MAX_TIMEOUT_S:
+            result = self._exec_via_spawn(box, command, timeout)
+        else:
+            result = box.exec(command, cwd=self._workdir, timeout_ms=timeout * 1000)
         dur = (time.time() - t0) * 1000
 
         self._step += 1
@@ -214,13 +232,13 @@ class TangleSandbox:
         )
 
     def read(self, path: str) -> str:
-        """Read a UTF-8 text file from the sandbox."""
-        content = self._require_box().read(path)
+        """Read a UTF-8 text file from the sandbox under ``/home/agent``."""
+        content = self._require_box().read(self._fs_path(path))
         return str(content)
 
     def write(self, path: str, content: str) -> None:
-        """Write a UTF-8 text file in the sandbox."""
-        self._require_box().write(path, content)
+        """Write a UTF-8 text file in the sandbox under ``/home/agent``."""
+        self._require_box().write(self._fs_path(path), content)
 
     def prompt(self, message: str, timeout: int | None = None) -> Any:
         """Send a prompt to the sandbox coding agent.
@@ -315,15 +333,45 @@ class TangleSandbox:
             raise RuntimeError("Sandbox not started.")
         return self._box
 
-    def _make_client(self) -> Any:
-        import os
+    def _exec_via_spawn(self, box: Any, command: str, timeout: int | None) -> ExecResult:
+        spawn_kwargs: dict[str, Any] = {"cwd": self._workdir}
+        if timeout is not None:
+            spawn_kwargs["timeout_ms"] = timeout * 1000
+        process = box.process.spawn(command, **spawn_kwargs)
+        stdout_parts: list[str] = []
+        stderr_parts: list[str] = []
+        for entry in process.logs():
+            if entry.type == "stdout":
+                stdout_parts.append(entry.data)
+            elif entry.type == "stderr":
+                stderr_parts.append(entry.data)
+        exit_code = process.wait()
+        return ExecResult(
+            stdout="".join(stdout_parts),
+            stderr="".join(stderr_parts),
+            exit_code=exit_code,
+            duration_ms=0,
+        )
 
+    def _fs_path(self, path: str) -> str:
+        candidate = Path(path) if path.startswith("/") else Path(self._workdir) / path
+        resolved = os.path.normpath(str(candidate))
+        if resolved != _FS_ROOT and not resolved.startswith(_FS_ROOT + "/"):
+            raise ValueError(f"Tangle file paths must stay under {_FS_ROOT}: {path}")
+        return resolved
+
+    def _make_client(self) -> Any:
         try:
+            import tangle_sandbox  # type: ignore[import-untyped,import-not-found,unused-ignore]
             from tangle_sandbox import Sandbox  # type: ignore[import-untyped,import-not-found,unused-ignore]
         except ImportError as exc:
             raise ImportError(
-                "TangleSandbox requires the tangle-sandbox package. Install it with: pip install tangle-sandbox"
+                "TangleSandbox requires tangle-sandbox==0.2.1. Install it with: pip install tangle-sandbox==0.2.1"
             ) from exc
+
+        version = getattr(tangle_sandbox, "__version__", "")
+        if version != _SDK_VERSION:
+            raise ImportError(f"TangleSandbox requires tangle-sandbox=={_SDK_VERSION}, found {version or 'unknown'}.")
 
         api_key = self._api_key or os.environ.get("TANGLE_API_KEY")
         base_url = self._base_url or os.environ.get("TANGLE_BASE_URL") or _DEFAULT_BASE_URL
